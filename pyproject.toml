@@ -1,0 +1,67 @@
+[project]
+name = "harvest"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "emx", email = "sync@tstf.net" },
+]
+requires-python = ">=3.14"
+dependencies = [
+    "google-cloud-storage>=3.10.1",
+    "httpx>=0.28.1",
+    "tqdm>=4.67.3",
+]
+
+[build-system]
+requires = [
+    "uv_build>=0.10.6,<0.11.0",
+]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.19.1",
+    "pre-commit>=4.5.1",
+    "pytest>=9.0.2",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.15.7",
+]
+
+[tool.ruff]
+line-length = 99
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "W",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    "RUF",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",
+]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_ignores = true
+disallow_untyped_defs = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = [
+    "tests",
+]
+addopts = "-ra -q"
+markers = [
+    "unit: unit tests",
+    "integration: integration tests",
+]

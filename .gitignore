@@ -1,0 +1,20 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# jdev managed
+CLAUDE.md
+.jdev/state/
+logs/
+
+# Temp docs
+docs/staging/
+docs/research/
+docs/discuss/
