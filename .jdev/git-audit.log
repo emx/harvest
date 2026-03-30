@@ -244,3 +244,56 @@
 2026-03-30T21:11:33.785434 | /opt/homebrew/bin/git log --oneline -10
 2026-03-30T21:11:37.772082 | /opt/homebrew/bin/git diff -- src/harvest/
 2026-03-30T21:11:45.938362 | /opt/homebrew/bin/git diff HEAD~1..HEAD --stat
+2026-03-30T21:19:04.399914 | /opt/homebrew/bin/git branch --show-current
+2026-03-30T21:19:04.407390 | /opt/homebrew/bin/git rev-parse --abbrev-ref @{u}
+2026-03-30T21:19:04.413673 | /opt/homebrew/bin/git diff --cached --stat
+2026-03-30T21:19:04.419738 | /opt/homebrew/bin/git diff --stat
+2026-03-30T21:19:04.426507 | /opt/homebrew/bin/git ls-files --others --exclude-standard
+2026-03-30T21:23:32.774064 | /opt/homebrew/bin/git branch --show-current
+2026-03-30T21:23:32.786641 | /opt/homebrew/bin/git reset
+2026-03-30T21:23:32.798444 | /opt/homebrew/bin/git add src/harvest/main.py
+2026-03-30T21:23:32.805550 | /opt/homebrew/bin/git add src/harvest/downloader.py
+2026-03-30T21:23:32.812163 | /opt/homebrew/bin/git add tests/test_downloader.py
+2026-03-30T21:23:32.818969 | /opt/homebrew/bin/git add pyproject.toml
+2026-03-30T21:23:32.825927 | /opt/homebrew/bin/git add uv.lock
+2026-03-30T21:23:32.833662 | /opt/homebrew/bin/git ls-files --others --exclude-standard
+2026-03-30T21:23:32.845519 | /opt/homebrew/bin/git diff --cached --name-only
+2026-03-30T21:23:32.852353 | /opt/homebrew/bin/git commit -m refactor: make aria2 the sole download method, remove httpx fallback
+2026-03-30T21:23:34.167444 | /opt/homebrew/bin/git reset
+2026-03-30T21:23:34.178438 | /opt/homebrew/bin/git add pyproject.toml
+2026-03-30T21:23:34.184682 | /opt/homebrew/bin/git add src/harvest/downloader.py
+2026-03-30T21:23:34.190962 | /opt/homebrew/bin/git add src/harvest/main.py
+2026-03-30T21:23:34.197189 | /opt/homebrew/bin/git add tests/test_downloader.py
+2026-03-30T21:23:34.203826 | /opt/homebrew/bin/git add uv.lock
+2026-03-30T21:23:34.210183 | /opt/homebrew/bin/git commit -m refactor: make aria2 the sole download method, remove httpx fallback
+2026-03-30T21:23:34.712001 | /opt/homebrew/bin/git rev-parse --short HEAD
+2026-03-30T21:23:34.718044 | /opt/homebrew/bin/git branch --show-current
+2026-03-30T21:23:34.724192 | /opt/homebrew/bin/git rev-list --count main..HEAD
+2026-03-30T21:23:34.730667 | /opt/homebrew/bin/git diff --name-only
+2026-03-30T21:36:20.522036 | /opt/homebrew/bin/git log --oneline -10
+2026-03-30T21:36:24.581925 | /opt/homebrew/bin/git branch --show-current
+2026-03-30T21:36:24.588728 | /opt/homebrew/bin/git rev-parse --abbrev-ref @{u}
+2026-03-30T21:36:24.594591 | /opt/homebrew/bin/git diff --cached --stat
+2026-03-30T21:36:24.602093 | /opt/homebrew/bin/git diff --stat
+2026-03-30T21:36:24.609084 | /opt/homebrew/bin/git ls-files --others --exclude-standard
+2026-03-30T21:49:04.279939 | /opt/homebrew/bin/git branch --no-merged main
+2026-03-30T21:49:07.941849 | /opt/homebrew/bin/git branch --no-merged main
+2026-03-30T21:49:07.949551 | /opt/homebrew/bin/git status --porcelain
+2026-03-30T21:49:07.961459 | /opt/homebrew/bin/git add -- .jdev/git-audit.log docs/reviews/ pytest-of-emx/
+2026-03-30T21:49:08.056454 | /opt/homebrew/bin/git commit -m chore: review artifacts
+2026-03-30T21:49:12.807109 | /opt/homebrew/bin/git branch --show-current
+2026-03-30T21:49:12.813580 | /opt/homebrew/bin/git rev-parse --abbrev-ref @{u}
+2026-03-30T21:49:12.820013 | /opt/homebrew/bin/git diff --cached --stat
+2026-03-30T21:49:12.833751 | /opt/homebrew/bin/git diff --stat
+2026-03-30T21:49:12.843480 | /opt/homebrew/bin/git ls-files --others --exclude-standard
+2026-03-30T21:49:22.609901 | /opt/homebrew/bin/git branch --show-current
+2026-03-30T21:49:22.616549 | /opt/homebrew/bin/git status --porcelain
+2026-03-30T21:49:22.630090 | /opt/homebrew/bin/git diff --cached --name-only
+2026-03-30T21:49:22.636520 | /opt/homebrew/bin/git diff --cached --name-only
+2026-03-30T21:49:22.642667 | /opt/homebrew/bin/git ls-files --others --exclude-standard
+2026-03-30T21:49:22.653552 | /opt/homebrew/bin/git rev-parse --abbrev-ref @{u}
+2026-03-30T21:49:22.659731 | /opt/homebrew/bin/git stash list
+2026-03-30T21:52:39.370386 | /opt/homebrew/bin/git branch --no-merged main
+2026-03-30T21:52:44.243589 | /opt/homebrew/bin/git branch --no-merged main
+2026-03-30T21:52:44.251363 | /opt/homebrew/bin/git status --porcelain
+2026-03-30T21:52:44.263617 | /opt/homebrew/bin/git add -- .jdev/git-audit.log docs/reviews/
