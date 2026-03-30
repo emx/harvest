@@ -2,5 +2,5 @@
 
 ## Contents
 
-- `draft/` — draft — source files
-- `reviews/` — reviews — source files
+- `draft/` — No description.
+- `reviews/` — No description.

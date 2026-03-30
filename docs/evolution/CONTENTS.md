@@ -2,7 +2,7 @@
 
 ## Contents
 
-- `decisions/` — decisions — source files
-- `design/` — design — source files
-- `reference/` — reference — source files
-- `sessions/` — sessions — source files
+- `decisions/` — No description.
+- `design/` — No description.
+- `reference/` — No description.
+- `sessions/` — No description.

@@ -77,3 +77,4 @@ scaffolding_hashes:
   .claude/workflows/feature-development/templates/cd-to-ca.md: d868becc942f466edc0c9eab0c3f4ee5ca7ef20a11e8d451190e045b7b931433
   .claude/workflows/solo-cc/WORKFLOW.md: 87e6730d3d866284f683d8ec579b0963aaf36f95491fe173eef082b752c27a84
   .claude/workflows/solo-cc/templates/cd-to-cc.md: 3ee556ac641a54cc5b32788caadcff45bccf7df8c9eaf98b58cd18dcbaf6a70c
+  .claude/commands/cr-start.md: 75235ca6871dfed6c576d93a297a36f435bf06de0dd8d761e2803f87008bceef

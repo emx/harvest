@@ -1,17 +1,19 @@
 [project]
 name = "harvest"
 version = "0.1.0"
-description = "Add your description here"
+description = "Canopy satellite imagery download orchestrator"
 readme = "README.md"
 authors = [
     { name = "emx", email = "sync@tstf.net" },
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.11"
 dependencies = [
-    "google-cloud-storage>=3.10.1",
     "httpx>=0.28.1",
     "tqdm>=4.67.3",
 ]
+
+[project.scripts]
+harvest = "harvest.main:main"
 
 [build-system]
 requires = [
@@ -61,7 +63,3 @@ testpaths = [
     "tests",
 ]
 addopts = "-ra -q"
-markers = [
-    "unit: unit tests",
-    "integration: integration tests",
-]

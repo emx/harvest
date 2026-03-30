@@ -2,13 +2,13 @@
 
 ## Contents
 
-- `architecture/` — architecture — source files
+- `architecture/` — No description.
 - `audits/` — No description.
 - `design/` — No description.
-- `evolution/` — evolution — source files
-- `guides/` — guides — source files
+- `evolution/` — No description.
+- `guides/` — No description.
 - `reference/` — No description.
-- `research/` — research — source files
+- `research/` — No description.
 - `sessions/` — No description.
-- `staging/` — staging — source files
+- `staging/` — No description.
 - `INDEX.md` — Documentation index for harvest
