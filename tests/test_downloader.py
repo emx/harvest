@@ -1,4 +1,4 @@
-"""Tests for STAC asset fetcher and streaming downloader."""
+"""Tests for STAC asset fetcher and aria2 downloader."""
 
 from __future__ import annotations
 
@@ -19,6 +19,16 @@ def _clean_env(monkeypatch):
     for key in list(os.environ):
         if key.startswith("CANOPY_"):
             monkeypatch.delenv(key, raising=False)
+    # Clear proxy env vars to avoid SOCKS proxy issues in tests
+    for key in (
+        "ALL_PROXY",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "all_proxy",
+        "https_proxy",
+        "http_proxy",
+    ):
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture
@@ -43,6 +53,16 @@ def client():
     return MagicMock(spec=httpx.Client)
 
 
+@pytest.fixture
+def aria2():
+    """Mock Aria2RpcManager that succeeds by default."""
+    from harvest.downloader import Aria2RpcManager
+
+    mock = MagicMock(spec=Aria2RpcManager)
+    mock.download.return_value = True
+    return mock
+
+
 def _stac_item_with_assets(*asset_keys):
     """Build a mock STAC item with given asset keys."""
     assets = {}
@@ -64,29 +84,6 @@ def _mock_json_response(status_code=200, json_data=None):
             "error", request=MagicMock(), response=resp
         )
     return resp
-
-
-class _FakeStream:
-    """Context manager that simulates httpx streaming response."""
-
-    def __init__(self, data: bytes = b"fake-file-content", status_code: int = 200):
-        self._data = data
-        self.status_code = status_code
-        self.headers = {"content-length": str(len(data))}
-        self.raise_for_status = MagicMock()
-        if status_code >= 400:
-            self.raise_for_status.side_effect = httpx.HTTPStatusError(
-                "error", request=MagicMock(), response=MagicMock(status_code=status_code)
-            )
-
-    def iter_bytes(self, chunk_size=8192):
-        yield self._data
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        pass
 
 
 class TestFetchStacItem:
@@ -151,41 +148,39 @@ class TestFetchStacItem:
 
 
 class TestDownloadCollect:
-    @patch(
-        "harvest.downloader.tqdm",
-        side_effect=lambda *a, **kw: MagicMock(
-            __enter__=MagicMock(return_value=MagicMock(update=MagicMock())),
-            __exit__=MagicMock(return_value=False),
-        ),
-    )
-    def test_downloads_assets_to_correct_path(self, _mock_tqdm, config, auth, client, tmp_path):
+    def test_downloads_assets_to_correct_path(self, config, auth, client, aria2, tmp_path):
         stac_data = _stac_item_with_assets("image.tif", "metadata.json")
         stac_resp = _mock_json_response(200, stac_data)
-
-        stream = _FakeStream(b"x" * 1024)
         client.get.return_value = stac_resp
-        client.stream.return_value = stream
 
-        paths = download_collect("collect-abc", config, auth, client)
+        # aria2.download creates the file on disk to simulate success
+        def fake_download(url, dest):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"x" * 1024)
+            return True
+
+        aria2.download.side_effect = fake_download
+
+        paths = download_collect("collect-abc", config, auth, client, aria2=aria2)
 
         assert len(paths) == 2
         for p in paths:
             assert Path(p).exists()
             assert "collects/collect-abc" in p
 
-    def test_no_assets_returns_empty(self, config, auth, client):
+    def test_no_assets_returns_empty(self, config, auth, client, aria2):
         client.get.return_value = _mock_json_response(200, {"assets": {}})
 
-        paths = download_collect("collect-empty", config, auth, client)
+        paths = download_collect("collect-empty", config, auth, client, aria2=aria2)
         assert paths == []
 
-    def test_stac_fetch_failure_returns_empty(self, config, auth, client):
+    def test_stac_fetch_failure_returns_empty(self, config, auth, client, aria2):
         client.get.return_value = _mock_json_response(500)
 
-        paths = download_collect("collect-fail", config, auth, client)
+        paths = download_collect("collect-fail", config, auth, client, aria2=aria2)
         assert paths == []
 
-    def test_missing_signed_url_skips_asset(self, config, auth, client):
+    def test_missing_signed_url_skips_asset(self, config, auth, client, aria2):
         stac_data = {
             "assets": {
                 "no_url": {"title": "Missing signed URL"},
@@ -193,67 +188,81 @@ class TestDownloadCollect:
         }
         client.get.return_value = _mock_json_response(200, stac_data)
 
-        paths = download_collect("collect-no-url", config, auth, client)
+        paths = download_collect("collect-no-url", config, auth, client, aria2=aria2)
         assert paths == []
 
 
 class TestPresignedUrlExpiry:
-    @patch(
-        "harvest.downloader.tqdm",
-        side_effect=lambda *a, **kw: MagicMock(
-            __enter__=MagicMock(return_value=MagicMock(update=MagicMock())),
-            __exit__=MagicMock(return_value=False),
-        ),
-    )
-    def test_refetches_stac_on_403(self, _mock_tqdm, config, auth, client):
+    def test_refetches_stac_on_aria2_failure(self, config, auth, client, aria2):
         stac_data = _stac_item_with_assets("image.tif")
         stac_resp = _mock_json_response(200, stac_data)
 
-        # First stream: 403 (expired), second: success
-        expired_stream = _FakeStream(status_code=403)
-        ok_stream = _FakeStream(b"y" * 1024)
-
         # First get → STAC item, second get → STAC re-fetch
         client.get.side_effect = [stac_resp, stac_resp]
-        client.stream.side_effect = [expired_stream, ok_stream]
 
-        paths = download_collect("collect-expire", config, auth, client)
+        # First download fails (expired URL), second succeeds with fresh URL
+        call_count = {"n": 0}
 
-        # Should have re-fetched and downloaded
+        def download_side_effect(url, dest):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                return False
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"y" * 1024)
+            return True
+
+        aria2.download.side_effect = download_side_effect
+
+        paths = download_collect("collect-expire", config, auth, client, aria2=aria2)
+
+        # Should have re-fetched STAC and downloaded successfully
         assert len(paths) == 1
+        assert aria2.download.call_count == 2
+        assert client.get.call_count == 2  # initial STAC + re-fetch
+
+    def test_gives_up_when_stac_refetch_fails(self, config, auth, client, aria2):
+        stac_data = _stac_item_with_assets("image.tif")
+        stac_resp = _mock_json_response(200, stac_data)
+        stac_fail = _mock_json_response(500)
+
+        # First get → STAC item, second get → STAC re-fetch fails
+        client.get.side_effect = [stac_resp, stac_fail]
+        aria2.download.return_value = False
+
+        paths = download_collect("collect-expire2", config, auth, client, aria2=aria2)
+
+        assert paths == []
+
+    def test_gives_up_when_retry_also_fails(self, config, auth, client, aria2):
+        stac_data = _stac_item_with_assets("image.tif")
+        stac_resp = _mock_json_response(200, stac_data)
+
+        client.get.side_effect = [stac_resp, stac_resp]
+        # Both downloads fail
+        aria2.download.return_value = False
+
+        paths = download_collect("collect-expire3", config, auth, client, aria2=aria2)
+
+        assert paths == []
+        assert aria2.download.call_count == 2
 
 
-class TestPartialDownloadCleanup:
-    @patch("harvest.downloader.time.sleep")
-    @patch(
-        "harvest.downloader.tqdm",
-        side_effect=lambda *a, **kw: MagicMock(
-            __enter__=MagicMock(return_value=MagicMock(update=MagicMock())),
-            __exit__=MagicMock(return_value=False),
-        ),
-    )
-    def test_cleans_up_partial_on_network_error(
-        self, _mock_tqdm, mock_sleep, config, auth, client, tmp_path
-    ):
+class TestAria2DownloadFailure:
+    def test_aria2_failure_returns_empty(self, config, auth, client, aria2):
         stac_data = _stac_item_with_assets("image.tif")
         stac_resp = _mock_json_response(200, stac_data)
         client.get.return_value = stac_resp
 
-        # All stream attempts fail with network error
-        client.stream.side_effect = httpx.ConnectError("network down")
+        # Both initial and retry fail
+        aria2.download.return_value = False
 
-        paths = download_collect("collect-partial", config, auth, client)
+        paths = download_collect("collect-fail", config, auth, client, aria2=aria2)
 
         assert paths == []
-        # Verify no partial files remain
-        collect_dir = Path(config.local_dir) / "collects" / "collect-partial"
-        if collect_dir.exists():
-            partials = list(collect_dir.glob("*.partial"))
-            assert len(partials) == 0
 
 
 class TestSkipAlreadyDownloaded:
-    def test_skips_existing_file(self, config, auth, client, tmp_path):
+    def test_skips_existing_file(self, config, auth, client, aria2, tmp_path):
         stac_data = _stac_item_with_assets("image.tif")
         client.get.return_value = _mock_json_response(200, stac_data)
 
@@ -262,30 +271,29 @@ class TestSkipAlreadyDownloaded:
         collect_dir.mkdir(parents=True)
         (collect_dir / "image.tif").write_bytes(b"already here")
 
-        paths = download_collect("collect-exist", config, auth, client)
+        paths = download_collect("collect-exist", config, auth, client, aria2=aria2)
 
         assert len(paths) == 1
-        # No stream calls — file was skipped
-        client.stream.assert_not_called()
+        # No aria2 download calls — file was skipped
+        aria2.download.assert_not_called()
 
 
 class TestIncludeFilter:
-    @patch(
-        "harvest.downloader.tqdm",
-        side_effect=lambda *a, **kw: MagicMock(
-            __enter__=MagicMock(return_value=MagicMock(update=MagicMock())),
-            __exit__=MagicMock(return_value=False),
-        ),
-    )
-    def test_include_downloads_matching_only(self, _mock_tqdm, config, auth, client):
+    def test_include_downloads_matching_only(self, config, auth, client, aria2):
         stac_data = _stac_item_with_assets("image.tif", "metadata.json", "data.nitf")
         stac_resp = _mock_json_response(200, stac_data)
-
-        stream = _FakeStream(b"x" * 1024)
         client.get.return_value = stac_resp
-        client.stream.return_value = stream
 
-        paths = download_collect("collect-inc", config, auth, client, include_exts=["tif"])
+        def fake_download(url, dest):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"x" * 1024)
+            return True
+
+        aria2.download.side_effect = fake_download
+
+        paths = download_collect(
+            "collect-inc", config, auth, client, include_exts=["tif"], aria2=aria2
+        )
 
         # Only image.tif should be downloaded
         assert len(paths) == 1
@@ -293,23 +301,20 @@ class TestIncludeFilter:
 
 
 class TestExcludeFilter:
-    @patch(
-        "harvest.downloader.tqdm",
-        side_effect=lambda *a, **kw: MagicMock(
-            __enter__=MagicMock(return_value=MagicMock(update=MagicMock())),
-            __exit__=MagicMock(return_value=False),
-        ),
-    )
-    def test_exclude_skips_matching(self, _mock_tqdm, config, auth, client):
+    def test_exclude_skips_matching(self, config, auth, client, aria2):
         stac_data = _stac_item_with_assets("image.tif", "data.nitf", "raw.cphd")
         stac_resp = _mock_json_response(200, stac_data)
-
-        stream = _FakeStream(b"x" * 1024)
         client.get.return_value = stac_resp
-        client.stream.return_value = stream
+
+        def fake_download(url, dest):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"x" * 1024)
+            return True
+
+        aria2.download.side_effect = fake_download
 
         paths = download_collect(
-            "collect-exc", config, auth, client, exclude_exts=["nitf", "cphd"]
+            "collect-exc", config, auth, client, exclude_exts=["nitf", "cphd"], aria2=aria2
         )
 
         # Only image.tif should be downloaded
@@ -318,7 +323,7 @@ class TestExcludeFilter:
 
 
 class TestNoExtension:
-    def test_file_without_extension_not_filtered_by_include(self, config, auth, client):
+    def test_file_without_extension_not_filtered_by_include(self, config, auth, client, aria2):
         stac_data = {
             "assets": {
                 "noext": {
@@ -328,8 +333,8 @@ class TestNoExtension:
         }
         client.get.return_value = _mock_json_response(200, stac_data)
 
-        download_collect("collect-noext", config, auth, client, include_exts=["tif"])
-        client.stream.assert_not_called()
+        download_collect("collect-noext", config, auth, client, include_exts=["tif"], aria2=aria2)
+        aria2.download.assert_not_called()
 
 
 class TestCheckAria2Available:
@@ -356,14 +361,6 @@ class TestCheckAria2Available:
         dl.check_aria2_available()
         dl.check_aria2_available()
         mock_which.assert_called_once()  # only checked once
-
-
-def _mock_popen(returncode=0, stdout_lines=None):
-    """Create a mock Popen instance with iterable stdout and wait()."""
-    mock_proc = MagicMock()
-    mock_proc.stdout = iter(stdout_lines or ["Download complete\n"])
-    mock_proc.wait.return_value = returncode
-    return mock_proc
 
 
 class TestAria2RpcManager:
@@ -415,26 +412,3 @@ class TestAria2RpcManager:
         dest = tmp_path / "output" / "file.tif"
         result = mgr.download("https://example.com/file.tif", dest)
         assert result is True
-
-
-class TestAria2Fallback:
-    @patch(
-        "harvest.downloader.tqdm",
-        side_effect=lambda *a, **kw: MagicMock(
-            __enter__=MagicMock(return_value=MagicMock(update=MagicMock())),
-            __exit__=MagicMock(return_value=False),
-        ),
-    )
-    def test_falls_back_to_httpx_when_no_aria2(self, _mock_tqdm, config, auth, client):
-        stac_data = _stac_item_with_assets("image.tif")
-        stac_resp = _mock_json_response(200, stac_data)
-
-        stream = _FakeStream(b"x" * 1024)
-        client.get.return_value = stac_resp
-        client.stream.return_value = stream
-
-        # aria2=None means httpx fallback
-        download_collect("collect-fb", config, auth, client, aria2=None)
-
-        # Should use httpx (stream called)
-        assert client.stream.call_count >= 1
