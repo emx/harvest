@@ -19,3 +19,18 @@ docs/staging/
 docs/research/
 docs/discuss/
 pytest-of-emx/
+
+# jdev runtime
+.jdev/git-audit.log
+.jdev/git-audit.log.old
+.jdev/plans/
+.jdev/scripts/
+.jdev/backups/
+.jdev/scratch/
+pytest-of-*/
+**/CONTENTS.md
+**/DIRECTORY_MAP.md
+docs/staging/
+_trash/
+.mypy_cache/
+.ruff_cache/
