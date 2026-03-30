@@ -66,9 +66,9 @@ def run_cycle(
     client: httpx.Client,
     processed: dict[str, str],
     processed_path: Path,
+    aria2: Aria2RpcManager,
     include_exts: list[str] | None = None,
     exclude_exts: list[str] | None = None,
-    aria2: Aria2RpcManager | None = None,
     verbose: bool = False,
 ) -> dict[str, str]:
     """Discover new collects, download, and update tracker.
@@ -155,7 +155,6 @@ def run(
     once: bool = False,
     include_exts: list[str] | None = None,
     exclude_exts: list[str] | None = None,
-    use_aria2: bool = False,
     parallel: int = 8,
     verbose: bool = False,
 ) -> None:
@@ -164,25 +163,17 @@ def run(
     setup_logging(config, verbose=verbose)
     config.log_summary()
 
-    # Set up aria2 RPC manager if requested
-    aria2: Aria2RpcManager | None = None
-    if use_aria2:
-        if check_aria2_available():
-            aria2 = Aria2RpcManager(parallel=parallel, verbose=verbose)
-            if aria2.start():
-                logger.info("Download method: aria2c RPC (%d connections)", parallel)
-            else:
-                logger.warning("aria2c RPC failed to start — falling back to httpx")
-                aria2 = None
-        else:
-            logger.warning(
-                "Download method: aria2c requested but not found on PATH — falling back to httpx"
-            )
+    # aria2 is mandatory — fail hard if unavailable
+    if not check_aria2_available():
+        logger.error("aria2c not found on PATH. Install aria2 and try again.")
+        raise SystemExit(1)
 
-    if aria2 is None and not use_aria2:
-        logger.info("Download method: httpx streaming")
-    elif aria2 is None and use_aria2:
-        logger.info("Download method: httpx streaming (aria2 fallback)")
+    aria2 = Aria2RpcManager(parallel=parallel, verbose=verbose)
+    if not aria2.start():
+        logger.error("aria2c RPC daemon failed to start.")
+        raise SystemExit(1)
+
+    logger.info("Download method: aria2c RPC (%d connections)", parallel)
 
     if include_exts:
         logger.info("Include filter: %s", ", ".join(f".{e}" for e in include_exts))
@@ -227,8 +218,7 @@ def run(
     except KeyboardInterrupt:
         logger.info("Ctrl+C received. Saving state...")
     finally:
-        if aria2 is not None:
-            aria2.stop()
+        aria2.stop()
         save_processed(processed, processed_path)
         client.close()
         logger.info(
@@ -251,12 +241,6 @@ def main() -> None:
         type=str,
         default=None,
         help="Comma-separated extensions to skip (blacklist, e.g. nitf,cphd)",
-    )
-    parser.add_argument(
-        "--use-aria2",
-        action="store_true",
-        default=False,
-        help="Use aria2c for downloads if available (multi-connection, resumable)",
     )
     parser.add_argument(
         "--parallel",
@@ -286,7 +270,6 @@ def main() -> None:
         once=args.once,
         include_exts=_parse_ext_list(args.include) or None,
         exclude_exts=_parse_ext_list(args.exclude) or None,
-        use_aria2=args.use_aria2,
         parallel=args.parallel,
         verbose=args.verbose,
     )
