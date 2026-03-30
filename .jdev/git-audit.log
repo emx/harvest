@@ -297,3 +297,25 @@
 2026-03-30T21:52:44.243589 | /opt/homebrew/bin/git branch --no-merged main
 2026-03-30T21:52:44.251363 | /opt/homebrew/bin/git status --porcelain
 2026-03-30T21:52:44.263617 | /opt/homebrew/bin/git add -- .jdev/git-audit.log docs/reviews/
+2026-03-30T21:57:34.804705 | /opt/homebrew/bin/git fetch origin --prune
+2026-03-30T21:57:35.829578 | /opt/homebrew/bin/git rev-parse --verify fix-test-proxy-aria2-signature
+2026-03-30T21:57:35.835485 | /opt/homebrew/bin/git rev-parse --verify fix-test-proxy-aria2-signature
+2026-03-30T21:57:35.841246 | /opt/homebrew/bin/git rev-parse --verify origin/fix-test-proxy-aria2-signature
+2026-03-30T21:57:35.846923 | /opt/homebrew/bin/git checkout -b fix-test-proxy-aria2-signature origin/main
+2026-03-30T21:57:35.855772 | /opt/homebrew/bin/git branch --show-current
+2026-03-30T21:59:10.192974 | /opt/homebrew/bin/git branch --show-current
+2026-03-30T21:59:10.216458 | /opt/homebrew/bin/git reset
+2026-03-30T21:59:10.232385 | /opt/homebrew/bin/git add src/harvest/downloader.py
+2026-03-30T21:59:10.240036 | /opt/homebrew/bin/git add tests/test_main.py
+2026-03-30T21:59:10.246486 | /opt/homebrew/bin/git add tests/test_auth.py
+2026-03-30T21:59:10.252750 | /opt/homebrew/bin/git add tests/test_poller.py
+2026-03-30T21:59:10.258774 | /opt/homebrew/bin/git ls-files --others --exclude-standard
+2026-03-30T21:59:10.266912 | /opt/homebrew/bin/git diff --cached --name-only
+2026-03-30T21:59:10.273782 | /opt/homebrew/bin/git commit -m fix: add proxy env cleanup to test fixtures, make aria2 param non-optional
+2026-03-30T21:59:10.877271 | /opt/homebrew/bin/git rev-parse --short HEAD
+2026-03-30T21:59:10.883567 | /opt/homebrew/bin/git branch --show-current
+2026-03-30T21:59:10.889473 | /opt/homebrew/bin/git rev-list --count main..HEAD
+2026-03-30T21:59:10.896520 | /opt/homebrew/bin/git diff --name-only
+2026-03-30T22:01:04.332946 | /opt/homebrew/bin/git branch --no-merged main
+2026-03-30T22:01:04.352247 | /opt/homebrew/bin/git status --porcelain
+2026-03-30T22:01:04.363103 | /opt/homebrew/bin/git add -- .jdev/git-audit.log docs/reviews/REVIEW_fix_test_proxy_aria2_sig.md

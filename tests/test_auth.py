@@ -15,10 +15,19 @@ from harvest.canopyconfig import CanopyConfig
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    """Remove all CANOPY_* env vars before each test."""
+    """Remove all CANOPY_* and proxy env vars before each test."""
     for key in list(os.environ):
         if key.startswith("CANOPY_"):
             monkeypatch.delenv(key, raising=False)
+    for key in (
+        "ALL_PROXY",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "all_proxy",
+        "https_proxy",
+        "http_proxy",
+    ):
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture

@@ -20,6 +20,15 @@ def _clean_env(monkeypatch):
     for key in list(os.environ):
         if key.startswith("CANOPY_"):
             monkeypatch.delenv(key, raising=False)
+    for key in (
+        "ALL_PROXY",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "all_proxy",
+        "https_proxy",
+        "http_proxy",
+    ):
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture
@@ -45,6 +54,14 @@ def client():
 
 
 @pytest.fixture
+def aria2():
+    """Mock Aria2RpcManager for run_cycle tests."""
+    from harvest.downloader import Aria2RpcManager
+
+    return MagicMock(spec=Aria2RpcManager)
+
+
+@pytest.fixture
 def processed_path(tmp_path):
     return tmp_path / "processed.json"
 
@@ -53,10 +70,10 @@ class TestRunCycleProcessesCollects:
     @patch("harvest.main.download_collect", return_value=["/fake/file.tif"])
     @patch("harvest.main.discover_new_collects", return_value=["c-001", "c-002"])
     def test_processes_new_collects(
-        self, mock_discover, mock_dl, config, auth, client, processed_path
+        self, mock_discover, mock_dl, config, auth, client, aria2, processed_path
     ):
         processed: dict[str, str] = {}
-        processed = run_cycle(config, auth, client, processed, processed_path)
+        processed = run_cycle(config, auth, client, processed, processed_path, aria2)
 
         assert "c-001" in processed
         assert "c-002" in processed
@@ -65,20 +82,20 @@ class TestRunCycleProcessesCollects:
     @patch("harvest.main.download_collect", return_value=["/fake/file.tif"])
     @patch("harvest.main.discover_new_collects", return_value=["c-001", "c-002"])
     def test_skips_already_processed(
-        self, mock_discover, mock_dl, config, auth, client, processed_path
+        self, mock_discover, mock_dl, config, auth, client, aria2, processed_path
     ):
         processed = {"c-001": "2026-01-01T00:00:00Z"}
-        processed = run_cycle(config, auth, client, processed, processed_path)
+        processed = run_cycle(config, auth, client, processed, processed_path, aria2)
 
         assert mock_dl.call_count == 1  # only c-002
 
     @patch("harvest.main.download_collect", return_value=[])
     @patch("harvest.main.discover_new_collects", return_value=["c-fail"])
     def test_failed_download_not_marked(
-        self, mock_discover, mock_dl, config, auth, client, processed_path
+        self, mock_discover, mock_dl, config, auth, client, aria2, processed_path
     ):
         processed: dict[str, str] = {}
-        processed = run_cycle(config, auth, client, processed, processed_path)
+        processed = run_cycle(config, auth, client, processed, processed_path, aria2)
         assert "c-fail" not in processed
 
 
@@ -86,21 +103,23 @@ class TestRunCycleIdempotent:
     @patch("harvest.main.download_collect", return_value=["/fake/file.tif"])
     @patch("harvest.main.discover_new_collects", return_value=["c-001"])
     def test_second_run_skips_all(
-        self, mock_discover, mock_dl, config, auth, client, processed_path
+        self, mock_discover, mock_dl, config, auth, client, aria2, processed_path
     ):
         processed: dict[str, str] = {}
-        processed = run_cycle(config, auth, client, processed, processed_path)
+        processed = run_cycle(config, auth, client, processed, processed_path, aria2)
         assert "c-001" in processed
 
-        processed = run_cycle(config, auth, client, processed, processed_path)
+        processed = run_cycle(config, auth, client, processed, processed_path, aria2)
         assert mock_dl.call_count == 1
 
 
 class TestRunCycleNoResults:
     @patch("harvest.main.discover_new_collects", return_value=[])
-    def test_no_results_no_downloads(self, mock_discover, config, auth, client, processed_path):
+    def test_no_results_no_downloads(
+        self, mock_discover, config, auth, client, aria2, processed_path
+    ):
         processed: dict[str, str] = {}
-        processed = run_cycle(config, auth, client, processed, processed_path)
+        processed = run_cycle(config, auth, client, processed, processed_path, aria2)
         assert len(processed) == 0
 
 
@@ -121,11 +140,11 @@ class TestLastPollTimestamp:
     @patch("harvest.main.download_collect", return_value=[])
     @patch("harvest.main.discover_new_collects", return_value=[])
     def test_run_cycle_updates_timestamp(
-        self, mock_discover, mock_dl, config, auth, client, processed_path
+        self, mock_discover, mock_dl, config, auth, client, aria2, processed_path
     ):
         assert get_last_poll_ts(config.state_dir) is None
         processed: dict[str, str] = {}
-        run_cycle(config, auth, client, processed, processed_path)
+        run_cycle(config, auth, client, processed, processed_path, aria2)
         assert get_last_poll_ts(config.state_dir) is not None
 
 

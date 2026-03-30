@@ -18,6 +18,15 @@ def _clean_env(monkeypatch):
     for key in list(os.environ):
         if key.startswith("CANOPY_"):
             monkeypatch.delenv(key, raising=False)
+    for key in (
+        "ALL_PROXY",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "all_proxy",
+        "https_proxy",
+        "http_proxy",
+    ):
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture

@@ -290,9 +290,9 @@ def download_collect(
     config: CanopyConfig,
     auth: CanopyAuthManager,
     client: httpx.Client,
+    aria2: Aria2RpcManager,
     include_exts: list[str] | None = None,
     exclude_exts: list[str] | None = None,
-    aria2: Aria2RpcManager | None = None,
     verbose: bool = False,
 ) -> list[str]:
     """Download all assets for a collect. Returns list of downloaded file paths.
