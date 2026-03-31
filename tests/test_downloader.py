@@ -337,30 +337,56 @@ class TestNoExtension:
         aria2.download.assert_not_called()
 
 
-class TestCheckAria2Available:
+class TestGetAria2cPath:
+    def test_returns_env_path_when_file_exists(self, monkeypatch, tmp_path):
+        from harvest.downloader import get_aria2c_path
+
+        fake_bin = tmp_path / "aria2c"
+        fake_bin.write_text("#!/bin/sh")
+        monkeypatch.setenv("HARVEST_ARIA2C_PATH", str(fake_bin))
+
+        assert get_aria2c_path() == str(fake_bin)
+
+    def test_returns_none_when_env_path_missing(self, monkeypatch):
+        from harvest.downloader import get_aria2c_path
+
+        monkeypatch.setenv("HARVEST_ARIA2C_PATH", "/nonexistent/aria2c")
+
+        assert get_aria2c_path() is None
+
     @patch("harvest.downloader.shutil.which", return_value="/usr/bin/aria2c")
-    def test_available(self, mock_which):
+    def test_falls_back_to_which_when_no_env(self, mock_which, monkeypatch):
+        from harvest.downloader import get_aria2c_path
+
+        monkeypatch.delenv("HARVEST_ARIA2C_PATH", raising=False)
+
+        assert get_aria2c_path() == "/usr/bin/aria2c"
+        mock_which.assert_called_once_with("aria2c")
+
+
+class TestCheckAria2Available:
+    @patch("harvest.downloader.get_aria2c_path", return_value="/usr/bin/aria2c")
+    def test_available(self, mock_get_path):
         import harvest.downloader as dl
 
         dl._aria2_available = None  # reset cache
         assert dl.check_aria2_available() is True
-        mock_which.assert_called_once_with("aria2c")
 
-    @patch("harvest.downloader.shutil.which", return_value=None)
-    def test_not_available(self, mock_which):
+    @patch("harvest.downloader.get_aria2c_path", return_value=None)
+    def test_not_available(self, mock_get_path):
         import harvest.downloader as dl
 
         dl._aria2_available = None  # reset cache
         assert dl.check_aria2_available() is False
 
-    @patch("harvest.downloader.shutil.which", return_value="/usr/bin/aria2c")
-    def test_caches_result(self, mock_which):
+    @patch("harvest.downloader.get_aria2c_path", return_value="/usr/bin/aria2c")
+    def test_caches_result(self, mock_get_path):
         import harvest.downloader as dl
 
         dl._aria2_available = None
         dl.check_aria2_available()
         dl.check_aria2_available()
-        mock_which.assert_called_once()  # only checked once
+        mock_get_path.assert_called_once()  # only checked once
 
 
 class TestAria2RpcManager:
