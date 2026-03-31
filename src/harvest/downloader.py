@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -36,11 +37,26 @@ _ARIA2_RPC_URL = f"http://localhost:{_ARIA2_RPC_PORT}/jsonrpc"
 _ARIA2_POLL_INTERVAL = 0.8
 
 
+def get_aria2c_path() -> str | None:
+    """Resolve the aria2c binary path.
+
+    If HARVEST_ARIA2C_PATH is set and the file exists, use that.
+    Otherwise fall back to shutil.which("aria2c").
+    """
+    env_path = os.environ.get("HARVEST_ARIA2C_PATH")
+    if env_path:
+        if Path(env_path).is_file():
+            return env_path
+        logger.warning("[aria2] HARVEST_ARIA2C_PATH=%s does not exist", env_path)
+        return None
+    return shutil.which("aria2c")
+
+
 def check_aria2_available() -> bool:
-    """Check if aria2c is on PATH. Caches result after first check."""
+    """Check if aria2c is available. Caches result after first check."""
     global _aria2_available
     if _aria2_available is None:
-        _aria2_available = shutil.which("aria2c") is not None
+        _aria2_available = get_aria2c_path() is not None
     return _aria2_available
 
 
@@ -75,8 +91,13 @@ class Aria2RpcManager:
 
     def start(self) -> bool:
         """Start the aria2c daemon and wait for it to be ready. Returns True on success."""
+        aria2c_bin = get_aria2c_path()
+        if aria2c_bin is None:
+            logger.warning("[aria2-rpc] aria2c not found")
+            return False
+
         cmd = [
-            "aria2c",
+            aria2c_bin,
             "--enable-rpc",
             f"--rpc-listen-port={_ARIA2_RPC_PORT}",
             f"--rpc-secret={_ARIA2_RPC_SECRET}",
@@ -95,7 +116,7 @@ class Aria2RpcManager:
                 cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
         except FileNotFoundError:
-            logger.warning("[aria2-rpc] aria2c not found on PATH")
+            logger.warning("[aria2-rpc] aria2c binary not found at %s", aria2c_bin)
             return False
 
         # Wait for daemon readiness
