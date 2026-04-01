@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
-from harvest.canopyauth import CanopyAuthManager
+from harvest.canopyauth import CanopyAuthManager, _parse_rate_limit_from_400
 from harvest.canopyconfig import CanopyConfig
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,16 @@ def discover_new_collects(
                 logger.warning("[search] 429 — rate limited. Backing off %ss...", backoff)
                 time.sleep(backoff)
                 continue
+
+            if resp.status_code == 400:
+                sleep_secs = _parse_rate_limit_from_400(resp)
+                if sleep_secs is not None:
+                    logger.warning(
+                        "[search] Rate limited (400-wrapped). Sleeping %.0fs...",
+                        sleep_secs,
+                    )
+                    time.sleep(sleep_secs)
+                    continue
 
             resp.raise_for_status()
             return _parse_stac_features(resp.json())

@@ -161,6 +161,48 @@ class TestDiscoverErrors:
         assert client.post.call_count == 3
 
 
+class TestRateLimit400InSearch:
+    @patch("harvest.poller.time.sleep")
+    def test_400_with_embedded_rate_limit_retries(self, mock_sleep, config, auth, client):
+        rate_limited = MagicMock(spec=httpx.Response)
+        rate_limited.status_code = 400
+        rate_limited.json.return_value = {
+            "error": "invalid_request",
+            "error_description": {
+                "code": 429,
+                "message": "rate_limit",
+                "rate_limit": 50,
+                "rate_limit_refresh": "2099-01-01T00:00:00.000Z",
+            },
+        }
+
+        resp_ok = _mock_response(200, _stac_search_response("c-1"))
+        client.post.side_effect = [rate_limited, resp_ok]
+
+        result = discover_new_collects(config, auth, client, "2026-03-26T00:00:00Z")
+
+        assert result == ["c-1"]
+        assert mock_sleep.call_count == 1
+        sleep_arg = mock_sleep.call_args[0][0]
+        assert sleep_arg > 0
+
+    def test_genuine_400_returns_empty(self, config, auth, client):
+        bad_request = MagicMock(spec=httpx.Response)
+        bad_request.status_code = 400
+        bad_request.json.return_value = {
+            "error": "invalid_request",
+            "error_description": "Malformed query",
+        }
+        bad_request.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "400", request=MagicMock(), response=bad_request
+        )
+
+        client.post.return_value = bad_request
+
+        result = discover_new_collects(config, auth, client, "2026-03-26T00:00:00Z")
+        assert result == []
+
+
 class TestParseStacFeatures:
     def test_extracts_item_ids_from_features(self):
         data = _stac_search_response("item-1", "item-2")
