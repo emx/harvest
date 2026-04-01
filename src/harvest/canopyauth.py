@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import httpx
@@ -18,6 +19,35 @@ _TOKEN_BUFFER_SECONDS = 300  # refresh 5 minutes before expiry
 _MAX_RETRIES = 3
 _BASE_BACKOFF_SECONDS = 2.0
 _RATE_LIMIT_SLEEP_SECONDS = 60
+_RATE_LIMIT_MIN_SLEEP = 5.0
+
+
+def _parse_rate_limit_from_400(resp: httpx.Response) -> float | None:
+    """Check if an HTTP 400 response is actually a rate limit with embedded 429.
+
+    Umbra's auth returns rate limits as HTTP 400 with body:
+    {"error": "invalid_request", "error_description": {"code": 429, "message": "rate_limit",
+     "rate_limit_refresh": "2026-04-01T18:12:23.284Z"}}
+
+    Returns seconds to sleep, or None if this is not a rate limit.
+    """
+    try:
+        data = resp.json()
+        desc = data.get("error_description", {})
+        if not isinstance(desc, dict):
+            return None
+        if desc.get("code") != 429 and desc.get("message") != "rate_limit":
+            return None
+
+        refresh_ts = desc.get("rate_limit_refresh")
+        if refresh_ts:
+            reset_time = datetime.fromisoformat(refresh_ts.replace("Z", "+00:00"))
+            delta = (reset_time - datetime.now(UTC)).total_seconds()
+            return max(delta, _RATE_LIMIT_MIN_SLEEP)
+
+        return float(_RATE_LIMIT_SLEEP_SECONDS)
+    except Exception:
+        return None
 
 
 class CanopyAuthManager:
@@ -59,6 +89,16 @@ class CanopyAuthManager:
                     )
                     time.sleep(_RATE_LIMIT_SLEEP_SECONDS)
                     continue
+
+                if resp.status_code == 400:
+                    sleep_secs = _parse_rate_limit_from_400(resp)
+                    if sleep_secs is not None:
+                        logger.warning(
+                            "Rate limited (400-wrapped). Sleeping %.0fs...",
+                            sleep_secs,
+                        )
+                        time.sleep(sleep_secs)
+                        continue
 
                 resp.raise_for_status()
                 data = resp.json()

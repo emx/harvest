@@ -135,6 +135,81 @@ class TestRateLimit:
         mock_sleep.assert_called_once_with(60)
 
 
+class TestRateLimit400Wrapped:
+    @patch("harvest.canopyauth.time.sleep")
+    def test_400_with_embedded_429_sleeps_and_retries(self, mock_sleep, config):
+        auth = CanopyAuthManager(config)
+        auth._client = MagicMock()
+
+        rate_limited = MagicMock(spec=httpx.Response)
+        rate_limited.status_code = 400
+        rate_limited.json.return_value = {
+            "error": "invalid_request",
+            "error_description": {
+                "code": 429,
+                "message": "rate_limit",
+                "rate_limit": 50,
+                "rate_limit_refresh": "2099-01-01T00:00:00.000Z",
+            },
+        }
+
+        success_resp = _mock_token_response("after-rate-limit")
+        auth._client.post.side_effect = [rate_limited, success_resp]
+
+        token = auth.get_token()
+        assert token == "after-rate-limit"
+        assert mock_sleep.call_count == 1
+        # Should sleep > 0 seconds (until the far-future reset time)
+        sleep_arg = mock_sleep.call_args[0][0]
+        assert sleep_arg > 0
+
+    @patch("harvest.canopyauth.time.sleep")
+    def test_genuine_400_raises_immediately(self, mock_sleep, config):
+        auth = CanopyAuthManager(config)
+        auth._client = MagicMock()
+
+        bad_request = MagicMock(spec=httpx.Response)
+        bad_request.status_code = 400
+        bad_request.json.return_value = {
+            "error": "invalid_client",
+            "error_description": "Bad client credentials",
+        }
+        bad_request.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "400", request=MagicMock(), response=bad_request
+        )
+
+        auth._client.post.return_value = bad_request
+
+        with pytest.raises(httpx.HTTPStatusError):
+            auth.get_token()
+        mock_sleep.assert_not_called()
+
+    @patch("harvest.canopyauth.time.sleep")
+    def test_400_rate_limit_with_message_field(self, mock_sleep, config):
+        """Detects rate limit when message=rate_limit even without code=429."""
+        auth = CanopyAuthManager(config)
+        auth._client = MagicMock()
+
+        rate_limited = MagicMock(spec=httpx.Response)
+        rate_limited.status_code = 400
+        rate_limited.json.return_value = {
+            "error": "invalid_request",
+            "error_description": {
+                "message": "rate_limit",
+                "rate_limit": 50,
+            },
+        }
+
+        success_resp = _mock_token_response("recovered")
+        auth._client.post.side_effect = [rate_limited, success_resp]
+
+        token = auth.get_token()
+        assert token == "recovered"
+        assert mock_sleep.call_count == 1
+        # Falls back to default sleep (60s) when no rate_limit_refresh
+        assert mock_sleep.call_args[0][0] == 60.0
+
+
 class TestNetworkRetry:
     @patch("harvest.canopyauth.time.sleep")
     def test_retries_on_connect_error(self, mock_sleep, config):
