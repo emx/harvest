@@ -27,6 +27,9 @@ pytest-of-emx/
 .jdev/scripts/
 .jdev/backups/
 .jdev/scratch/
+.claude/
+.jdev/project.yaml
+.jdev/project-context.md
 pytest-of-*/
 **/CONTENTS.md
 **/DIRECTORY_MAP.md
