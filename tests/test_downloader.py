@@ -389,6 +389,27 @@ class TestCheckAria2Available:
         mock_get_path.assert_called_once()  # only checked once
 
 
+def _make_alive_manager():
+    """Create an Aria2RpcManager with a mock process that looks alive."""
+    from harvest.downloader import Aria2RpcManager
+
+    mgr = Aria2RpcManager()
+    mgr._client = MagicMock()
+    mgr._process = MagicMock()
+    mgr._process.poll.return_value = None  # process running
+    return mgr
+
+
+def _version_resp():
+    """Mock RPC response for aria2.getVersion."""
+    resp = MagicMock()
+    resp.json.return_value = {
+        "jsonrpc": "2.0", "id": "harvest", "result": {"version": "1.37.0"},
+    }
+    resp.raise_for_status = MagicMock()
+    return resp
+
+
 class TestAria2RpcManager:
     def test_importable(self):
         from harvest.downloader import Aria2RpcManager
@@ -397,29 +418,23 @@ class TestAria2RpcManager:
         assert mgr._parallel == 4
 
     def test_download_returns_false_on_rpc_error(self, tmp_path):
-        from harvest.downloader import Aria2RpcManager
-
-        mgr = Aria2RpcManager()
-        mgr._client = MagicMock()
-        mgr._client.post.side_effect = httpx.ConnectError("refused")
+        mgr = _make_alive_manager()
+        # is_alive(getVersion) succeeds, addUri fails
+        mgr._client.post.side_effect = [_version_resp(), httpx.ConnectError("refused")]
 
         dest = tmp_path / "output" / "file.tif"
         result = mgr.download("https://example.com/file.tif", dest)
         assert result is False
 
     def test_download_success_with_complete_status(self, tmp_path, capsys):
-        from harvest.downloader import Aria2RpcManager
+        mgr = _make_alive_manager()
 
-        mgr = Aria2RpcManager()
-        mock_client = MagicMock()
-        mgr._client = mock_client
-
-        # addUri returns gid
         add_resp = MagicMock()
-        add_resp.json.return_value = {"jsonrpc": "2.0", "id": "harvest", "result": "abc123"}
+        add_resp.json.return_value = {
+            "jsonrpc": "2.0", "id": "harvest", "result": "abc123",
+        }
         add_resp.raise_for_status = MagicMock()
 
-        # tellStatus returns complete
         status_resp = MagicMock()
         status_resp.json.return_value = {
             "jsonrpc": "2.0",
@@ -433,8 +448,178 @@ class TestAria2RpcManager:
         }
         status_resp.raise_for_status = MagicMock()
 
-        mock_client.post.side_effect = [add_resp, status_resp]
+        # _ensure_alive(getVersion) → addUri → poll is_alive(getVersion) → tellStatus
+        mgr._client.post.side_effect = [
+            _version_resp(), add_resp, _version_resp(), status_resp,
+        ]
 
         dest = tmp_path / "output" / "file.tif"
         result = mgr.download("https://example.com/file.tif", dest)
         assert result is True
+
+    def test_shutdown_closes_client(self):
+        mgr = _make_alive_manager()
+        mgr._process = None  # no daemon to stop
+        mgr.shutdown()
+        mgr._client.close.assert_called_once()
+
+    def test_stop_does_not_close_client(self):
+        mgr = _make_alive_manager()
+        mgr._process = None  # no daemon to stop
+        mgr.stop()
+        mgr._client.close.assert_not_called()
+
+
+class TestIsAlive:
+    def test_alive_when_process_running_and_rpc_responds(self):
+        mgr = _make_alive_manager()
+        mgr._client.post.return_value = _version_resp()
+        assert mgr.is_alive() is True
+
+    def test_dead_when_no_process(self):
+        from harvest.downloader import Aria2RpcManager
+
+        mgr = Aria2RpcManager()
+        mgr._client = MagicMock()
+        assert mgr.is_alive() is False
+
+    def test_dead_when_process_exited(self):
+        mgr = _make_alive_manager()
+        mgr._process.poll.return_value = 1
+        assert mgr.is_alive() is False
+
+    def test_dead_when_rpc_fails(self):
+        mgr = _make_alive_manager()
+        mgr._client.post.side_effect = httpx.ConnectError("refused")
+        assert mgr.is_alive() is False
+
+
+class TestGetStatus:
+    def test_returns_status_when_alive(self):
+        mgr = _make_alive_manager()
+
+        stats_resp = MagicMock()
+        stats_resp.json.return_value = {
+            "jsonrpc": "2.0", "id": "harvest",
+            "result": {"numActive": "2", "numWaiting": "0", "downloadSpeed": "5000000"},
+        }
+        stats_resp.raise_for_status = MagicMock()
+
+        # is_alive(getVersion) → getVersion → getGlobalStat
+        mgr._client.post.side_effect = [_version_resp(), _version_resp(), stats_resp]
+
+        status = mgr.get_status()
+        assert status["alive"] is True
+        assert status["version"] == "1.37.0"
+        assert status["active_downloads"] == 2
+        assert status["speed"] == 5000000
+
+    def test_returns_not_alive_when_dead(self):
+        from harvest.downloader import Aria2RpcManager
+
+        mgr = Aria2RpcManager()
+        mgr._client = MagicMock()
+        assert mgr.get_status() == {"alive": False}
+
+
+class TestAutoRestart:
+    @patch("harvest.downloader.Aria2RpcManager.start", return_value=True)
+    @patch("harvest.downloader.Aria2RpcManager.stop")
+    def test_restarts_dead_daemon_before_download(self, mock_stop, mock_start, tmp_path):
+        mgr = _make_alive_manager()
+        mgr._process.poll.return_value = 1  # dead
+
+        add_resp = MagicMock()
+        add_resp.json.return_value = {
+            "jsonrpc": "2.0", "id": "harvest", "result": "gid1",
+        }
+        add_resp.raise_for_status = MagicMock()
+
+        status_resp = MagicMock()
+        status_resp.json.return_value = {
+            "jsonrpc": "2.0", "id": "harvest",
+            "result": {
+                "status": "complete",
+                "completedLength": "100",
+                "totalLength": "100",
+                "downloadSpeed": "0",
+            },
+        }
+        status_resp.raise_for_status = MagicMock()
+
+        def start_side_effect():
+            mgr._process = MagicMock()
+            mgr._process.poll.return_value = None
+            return True
+
+        mock_start.side_effect = start_side_effect
+        # After restart: addUri → poll is_alive(getVersion) → tellStatus
+        mgr._client.post.side_effect = [add_resp, _version_resp(), status_resp]
+
+        dest = tmp_path / "output" / "file.tif"
+        result = mgr.download("https://example.com/file.tif", dest)
+
+        assert result is True
+        mock_stop.assert_called_once()
+        mock_start.assert_called_once()
+
+    @patch("harvest.downloader.Aria2RpcManager.start", return_value=False)
+    @patch("harvest.downloader.Aria2RpcManager.stop")
+    def test_returns_false_when_restart_fails(self, mock_stop, mock_start, tmp_path):
+        mgr = _make_alive_manager()
+        mgr._process.poll.return_value = 1  # dead
+
+        dest = tmp_path / "output" / "file.tif"
+        result = mgr.download("https://example.com/file.tif", dest)
+
+        assert result is False
+        mock_start.assert_called_once()
+
+
+class TestStructuredProgress:
+    def test_emits_json_to_stderr_when_not_tty(self, tmp_path, capsys):
+        import json
+
+        mgr = _make_alive_manager()
+
+        with patch("sys.stdout") as mock_stdout:
+            mock_stdout.isatty.return_value = False
+            mgr._emit_progress(
+                tmp_path / "file.tif",
+                completed=512, total=1024, speed=1000, connections="4",
+            )
+
+        captured = capsys.readouterr()
+        data = json.loads(captured.err.strip())
+        assert data["type"] == "progress"
+        assert data["file"] == "file.tif"
+        assert data["pct"] == 50
+        assert data["speed_bytes"] == 1000
+
+    def test_emits_complete_json_when_not_tty(self, tmp_path, capsys):
+        import json
+
+        mgr = _make_alive_manager()
+
+        with patch("sys.stdout") as mock_stdout:
+            mock_stdout.isatty.return_value = False
+            mgr._emit_complete(tmp_path / "file.tif", total=2048)
+
+        captured = capsys.readouterr()
+        data = json.loads(captured.err.strip())
+        assert data["type"] == "complete"
+        assert data["total_bytes"] == 2048
+
+    def test_emits_error_json_when_not_tty(self, tmp_path, capsys):
+        import json
+
+        mgr = _make_alive_manager()
+
+        with patch("sys.stdout") as mock_stdout:
+            mock_stdout.isatty.return_value = False
+            mgr._emit_error(tmp_path / "file.tif", error="Connection refused")
+
+        captured = capsys.readouterr()
+        data = json.loads(captured.err.strip())
+        assert data["type"] == "error"
+        assert data["error"] == "Connection refused"

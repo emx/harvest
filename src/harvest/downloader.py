@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json as _json
 import logging
 import os
 import shutil
@@ -140,7 +141,7 @@ class Aria2RpcManager:
         return False
 
     def stop(self) -> None:
-        """Shut down the aria2c daemon gracefully."""
+        """Stop the aria2c daemon process. Does NOT close the httpx client."""
         if self._process is not None:
             with contextlib.suppress(Exception):
                 self._rpc_call("aria2.shutdown", [])
@@ -153,6 +154,9 @@ class Aria2RpcManager:
 
             self._process = None
 
+    def shutdown(self) -> None:
+        """Stop daemon and close the httpx client. Call once at final cleanup."""
+        self.stop()
         self._client.close()
 
     def _rpc_call(self, method: str, params: list) -> dict:
@@ -170,9 +174,110 @@ class Aria2RpcManager:
             raise RuntimeError(f"aria2 RPC error: {data['error']}")
         return data.get("result", {})
 
+    def is_alive(self) -> bool:
+        """Check if the aria2c daemon process is running and responsive."""
+        if self._process is None or self._process.poll() is not None:
+            return False
+        try:
+            self._rpc_call("aria2.getVersion", [])
+            return True
+        except Exception:
+            return False
+
+    def _ensure_alive(self) -> bool:
+        """Check daemon health and auto-restart if dead. Returns True if alive."""
+        if self.is_alive():
+            return True
+        logger.warning("[aria2-rpc] Daemon died, restarting...")
+        self.stop()
+        if not self.start():
+            logger.error("[aria2-rpc] Daemon restart failed")
+            return False
+        logger.info("[aria2-rpc] Daemon restarted successfully")
+        return True
+
+    def get_status(self) -> dict:
+        """Return aria2 daemon status for health checks."""
+        if not self.is_alive():
+            return {"alive": False}
+        try:
+            version = self._rpc_call("aria2.getVersion", [])
+            stats = self._rpc_call("aria2.getGlobalStat", [])
+            return {
+                "alive": True,
+                "version": version.get("version", "?"),
+                "active_downloads": int(stats.get("numActive", 0)),
+                "waiting_downloads": int(stats.get("numWaiting", 0)),
+                "speed": int(stats.get("downloadSpeed", 0)),
+            }
+        except Exception:
+            return {"alive": False}
+
+    def _emit_progress(
+        self, dest: Path, completed: int, total: int, speed: int, connections: str
+    ) -> None:
+        """Emit download progress — TTY gets \\r lines, piped gets JSON on stderr."""
+        pct = completed * 100 // total
+        eta_s = (total - completed) // speed if speed > 0 else 0
+        if sys.stdout.isatty():
+            eta_m, eta_sec = divmod(eta_s, 60)
+            eta_str = f"{eta_m}m{eta_sec:02d}s" if eta_m else f"{eta_sec}s"
+            spd = _format_speed(speed)
+            line = (
+                f"\r  {dest.name}  {pct}%  {spd}  {connections} conn"
+                f"  ETA {eta_str}"
+            )
+            print(line, end="", flush=True)
+        else:
+            print(
+                _json.dumps({
+                    "type": "progress",
+                    "file": dest.name,
+                    "pct": pct,
+                    "speed_bytes": speed,
+                    "connections": int(connections),
+                    "eta_seconds": eta_s,
+                    "completed_bytes": completed,
+                    "total_bytes": total,
+                }),
+                file=sys.stderr,
+                flush=True,
+            )
+
+    def _emit_complete(self, dest: Path, total: int) -> None:
+        """Emit download completion."""
+        if sys.stdout.isatty():
+            if total > 0:
+                print(
+                    f"\r  {dest.name}  100%  {_format_size(total)}",
+                    end="",
+                    flush=True,
+                )
+            print(file=sys.stdout)
+        else:
+            print(
+                _json.dumps({"type": "complete", "file": dest.name, "total_bytes": total}),
+                file=sys.stderr,
+                flush=True,
+            )
+
+    def _emit_error(self, dest: Path, error: str) -> None:
+        """Emit download error."""
+        if sys.stdout.isatty():
+            print(file=sys.stdout)
+        else:
+            print(
+                _json.dumps({"type": "error", "file": dest.name, "error": error}),
+                file=sys.stderr,
+                flush=True,
+            )
+
     def download(self, url: str, dest: Path) -> bool:
         """Download a file via aria2 RPC. Returns True on success, False on failure."""
         dest.parent.mkdir(parents=True, exist_ok=True)
+
+        if not self._ensure_alive():
+            return False
 
         try:
             result = self._rpc_call(
@@ -187,6 +292,12 @@ class Aria2RpcManager:
         # Poll for completion
         while True:
             time.sleep(_ARIA2_POLL_INTERVAL)
+
+            if not self.is_alive():
+                logger.warning("[aria2-rpc] Daemon died during download of %s", dest.name)
+                self._emit_error(dest, "Daemon crashed")
+                return False
+
             try:
                 status = self._rpc_call("aria2.tellStatus", [gid])
             except Exception:
@@ -201,22 +312,9 @@ class Aria2RpcManager:
 
             if state == "active":
                 if total > 0:
-                    pct = completed * 100 // total
-                    eta_s = (total - completed) // speed if speed > 0 else 0
-                    eta_m, eta_sec = divmod(eta_s, 60)
-                    eta_str = f"{eta_m}m{eta_sec:02d}s" if eta_m else f"{eta_sec}s"
-                    spd = _format_speed(speed)
-                    line = f"\r  {dest.name}  {pct}%  {spd}  {connections} conn  ETA {eta_str}"
-                    print(line, end="", flush=True)
+                    self._emit_progress(dest, completed, total, speed, connections)
             elif state == "complete":
-                if total > 0:
-                    print(
-                        f"\r  {dest.name}  100%  {_format_size(total)}",
-                        end="",
-                        flush=True,
-                    )
-                print(file=sys.stdout)
-                # Clean up .aria2 control file
+                self._emit_complete(dest, total)
                 control_file = dest.with_suffix(dest.suffix + ".aria2")
                 control_file.unlink(missing_ok=True)
                 return True
@@ -224,9 +322,10 @@ class Aria2RpcManager:
                 error_code = status.get("errorCode", "?")
                 error_msg = status.get("errorMessage", "unknown")
                 logger.warning(
-                    "[aria2-rpc] Download error for %s: %s (%s)", dest.name, error_msg, error_code
+                    "[aria2-rpc] Download error for %s: %s (%s)",
+                    dest.name, error_msg, error_code,
                 )
-                print(file=sys.stdout)
+                self._emit_error(dest, f"{error_msg} ({error_code})")
                 return False
             elif state == "removed":
                 logger.warning("[aria2-rpc] Download removed for %s", dest.name)

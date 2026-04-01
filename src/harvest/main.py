@@ -218,7 +218,7 @@ def run(
     except KeyboardInterrupt:
         logger.info("Ctrl+C received. Saving state...")
     finally:
-        aria2.stop()
+        aria2.shutdown()
         save_processed(processed, processed_path)
         client.close()
         logger.info(
