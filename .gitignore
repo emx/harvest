@@ -37,3 +37,9 @@ docs/staging/
 _trash/
 .mypy_cache/
 .ruff_cache/
+.jj/
+.mcp.json
+WORK_TRACKER.md
+ROADMAP*.md
+CHANGELOG.md
+pytest-of-*/
